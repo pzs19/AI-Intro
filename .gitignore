@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+mnist_data/
+*.pt
+.DS_Store

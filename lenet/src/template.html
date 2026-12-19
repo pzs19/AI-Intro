@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>LeNet-5 交互式特征实验室 · 神经网络逐层透视</title>
+  <style>
+/*__CSS__*/
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand-group">
+        <h1 class="brand-title">
+          <span class="brand-dot"></span>
+          LeNet-5 交互式特征实验室
+        </h1>
+        <span class="brand-badge" id="model-badge">现代教学版 · ReLU + MaxPool</span>
+        <span class="brand-sub">画一笔数字，实时看清每一层特征图在做什么</span>
+      </div>
+      <div class="header-controls">
+        <div class="segmented" role="group" aria-label="特征图配色">
+          <button type="button" class="active" data-palette="warm">暖朱热力</button>
+          <button type="button" data-palette="diverging">蓝红对比</button>
+          <button type="button" data-palette="gray">经典灰度</button>
+        </div>
+        <button type="button" class="btn btn-soft" id="btn-open-demo">演示卷积扫描</button>
+        <button type="button" class="btn" id="btn-open-guide">网络说明与原版对比</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <section class="top-grid">
+      <!-- Left: Input Studio -->
+      <aside class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title">输入画板与实验台</h2>
+          <span class="panel-sub">鼠标或手指直接书写</span>
+        </div>
+        <div class="panel-body input-panel-inner">
+          <div>
+            <div class="draw-stage" id="draw-stage">
+              <canvas id="draw-canvas" width="240" height="240"></canvas>
+              <canvas id="draw-overlay" width="240" height="240"></canvas>
+              <div class="draw-hint-pill" id="draw-hint">红框：当前所选神经元的感受野</div>
+            </div>
+
+            <div class="draw-toolbar">
+              <div class="tool-group">
+                <button type="button" class="btn btn-sm is-active" id="tool-pen">画笔</button>
+                <button type="button" class="btn btn-sm" id="tool-eraser">橡皮</button>
+                <button type="button" class="btn btn-sm" id="tool-clear">清空</button>
+              </div>
+              <div class="tool-group">
+                <button type="button" class="btn btn-sm" id="tool-center" title="按质心居中并规范尺寸（类似 MNIST 预处理）">居中</button>
+                <button type="button" class="btn btn-sm" id="tool-grid" title="显示或隐藏 32×32 像素网格">网格</button>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-label">
+              <span>平移与变形测试（观察不变性）</span>
+              <span class="mono-chip" id="shift-status">偏移 0, 0</span>
+            </div>
+            <div class="transform-box">
+              <div class="transform-row">
+                <div class="nudge-pad">
+                  <button type="button" class="btn btn-sm btn-icon" data-shift="-2,0" title="向左平移 2 像素">←</button>
+                  <button type="button" class="btn btn-sm btn-icon" data-shift="0,-2" title="向上平移 2 像素">↑</button>
+                  <button type="button" class="btn btn-sm btn-icon" data-shift="0,2" title="向下平移 2 像素">↓</button>
+                  <button type="button" class="btn btn-sm btn-icon" data-shift="2,0" title="向右平移 2 像素">→</button>
+                </div>
+                <div class="nudge-pad">
+                  <button type="button" class="btn btn-sm" data-rot="-10" title="逆时针旋转 10°">↺10°</button>
+                  <button type="button" class="btn btn-sm" data-rot="10" title="顺时针旋转 10°">↻10°</button>
+                </div>
+              </div>
+              <div class="transform-row">
+                <div class="nudge-pad">
+                  <button type="button" class="btn btn-sm" data-scale="0.88" title="缩小 12%">缩小</button>
+                  <button type="button" class="btn btn-sm" data-scale="1.12" title="放大 12%">放大</button>
+                </div>
+                <button type="button" class="btn btn-sm" id="btn-reset-transform">复原位置</button>
+              </div>
+              <div class="shift-note" id="shift-note">
+                提示：试着点 <strong>→</strong> 向右平移数字，看 C1 特征图跟着右移（平移等变性），但池化后的预测依然稳定（局部不变性）。
+              </div>
+            </div>
+
+            <div class="section-label">
+              <span>真实 MNIST 标准样本</span>
+            </div>
+            <div class="digit-grid" id="std-samples"></div>
+
+            <div class="section-label">
+              <span>课堂易错“坑题”挑战</span>
+            </div>
+            <div class="tricky-grid" id="tricky-samples"></div>
+            <div class="sample-caption" id="sample-caption"></div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Right: Full LeNet-5 Pipeline -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title">LeNet-5 逐层特征流水线</h2>
+          <div class="pipeline-meta">
+            <span class="ablation-banner" id="ablation-banner">
+              <span id="ablation-count">已屏蔽 0 个通道</span>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-restore-channels">恢复全部</button>
+            </span>
+            <span class="mono-chip" id="latency-chip">本地推理 0.0 ms</span>
+            <span class="mono-chip" id="param-chip">61,706 参数</span>
+          </div>
+        </div>
+
+        <div class="pipeline-scroll">
+          <div class="mobile-scroll-hint">左右滑动可查看完整 6 层特征流水线与输出概率 →</div>
+          <div class="pipeline-grid">
+            <!-- Col 1: Input 32x32 -->
+            <div class="layer-col">
+              <div class="layer-col-head">
+                <div class="layer-tag">Input 输入</div>
+                <div class="layer-shape">1 × 32 × 32</div>
+                <div class="layer-role">灰度归一化 [0, 1]<br/>四周补零 2 像素</div>
+              </div>
+              <div class="input-preview-wrap">
+                <div class="canvas-frame" id="input-frame">
+                  <canvas id="input-mini" width="88" height="88"></canvas>
+                </div>
+                <div style="font-size:11px; color:var(--ink-2); text-align:center; line-height:1.45;">
+                  橙/红框即当前选中像素在原图上的<strong>感受野</strong>
+                </div>
+                <div class="mono-chip" id="rf-size-chip">感受野 5×5</div>
+              </div>
+            </div>
+
+            <!-- Col 2: C1 -->
+            <div class="layer-col">
+              <div class="layer-col-head">
+                <div class="layer-tag">C1 卷积层</div>
+                <div class="layer-shape">6 × 28 × 28</div>
+                <div class="layer-role">5×5 卷积核 + ReLU<br/>提取横/竖/斜基础边缘</div>
+              </div>
+              <div class="c1-list" id="c1-container"></div>
+            </div>
+
+            <!-- Col 3: S2 -->
+            <div class="layer-col">
+              <div class="layer-col-head">
+                <div class="layer-tag">S2 最大池化</div>
+                <div class="layer-shape">6 × 14 × 14</div>
+                <div class="layer-role">2×2 MaxPool<br/>降维减半 + 抗微抖动</div>
+              </div>
+              <div class="s2-list" id="s2-container"></div>
+            </div>
+
+            <!-- Col 4: C3 -->
+            <div class="layer-col">
+              <div class="layer-col-head">
+                <div class="layer-tag">C3 深层卷积</div>
+                <div class="layer-shape">16 × 10 × 10</div>
+                <div class="layer-role">融合 6 通道 5×5 + ReLU<br/>拼出圆弧/拐角/闭合圈</div>
+              </div>
+              <div class="grid-4x4" id="c3-container"></div>
+            </div>
+
+            <!-- Col 5: S4 -->
+            <div class="layer-col">
+              <div class="layer-col-head">
+                <div class="layer-tag">S4 最大池化</div>
+                <div class="layer-shape">16 × 5 × 5</div>
+                <div class="layer-role">2×2 MaxPool<br/>浓缩为 400 维空间零件</div>
+              </div>
+              <div class="grid-4x4" id="s4-container"></div>
+            </div>
+
+            <!-- Col 6: FC + Softmax Output -->
+            <div class="layer-col">
+              <div class="layer-col-head">
+                <div class="layer-tag">全连接与决策</div>
+                <div class="layer-shape">400 → 120 → 84 → 10</div>
+                <div class="layer-role">综合零件证据投票表决</div>
+              </div>
+
+              <div class="fc-strip-card">
+                <div class="fc-strip-head">
+                  <strong>F5 全连接</strong>
+                  <span class="mono-chip" id="f5-active-count">120 维</span>
+                </div>
+                <canvas class="fc-strip-canvas" id="f5-canvas" width="240" height="22"></canvas>
+              </div>
+
+              <div class="fc-strip-card">
+                <div class="fc-strip-head">
+                  <strong>F6 全连接</strong>
+                  <span class="mono-chip" id="f6-active-count">84 维</span>
+                </div>
+                <canvas class="fc-strip-canvas" id="f6-canvas" width="240" height="22"></canvas>
+              </div>
+
+              <div class="pred-hero">
+                <div class="pred-digit-box">
+                  <span class="pred-digit" id="pred-digit">-</span>
+                  <div>
+                    <div class="pred-conf" id="pred-conf">0.0%</div>
+                    <div class="pred-label" id="pred-sub">最高概率预测</div>
+                  </div>
+                </div>
+                <span class="mono-chip" id="pred-runner">次选 -</span>
+              </div>
+
+              <div class="prob-list" id="prob-list"></div>
+            </div>
+          </div>
+          <div class="pipeline-tip">
+            操作提示：<strong>点击任意特征图上的像素</strong>，下方显微镜实时透视其点积公式与感受野；点击通道上的 <strong>关/开</strong> 按钮可做“神经网络手术刀”通道消融实验。
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- Bottom Deep-Dive Stage: Microscope & Sliding-Window Demo -->
+    <section class="panel" id="inspector-panel">
+      <div class="panel-header">
+        <div class="inspector-tabs">
+          <button type="button" class="tab-btn active" id="tab-microscope">神经元显微镜（点积与感受野）</button>
+          <button type="button" class="tab-btn" id="tab-demo">卷积滑窗慢放教具（32×32 → 28×28）</button>
+        </div>
+        <span class="panel-sub" id="inspector-hint">在上方 C1 / S2 / C3 / S4 任意特征图上点击像素即可切换透视目标</span>
+      </div>
+
+      <!-- Tab A: Microscope -->
+      <div class="inspector-body" id="view-microscope">
+        <div class="micro-layout">
+          <div class="micro-summary">
+            <div class="micro-badge-row">
+              <span class="micro-pill" id="micro-layer-badge">C1 · 通道 0</span>
+              <span class="micro-pill micro-pill-blue" id="micro-coord-badge">像素 (y=12, x=14)</span>
+              <span class="micro-pill micro-pill-blue" id="micro-rf-badge">原图感受野 5×5</span>
+            </div>
+            <p class="micro-explain" id="micro-explain"></p>
+            <div class="micro-step-bar">
+              <span style="font-size:12px; color:var(--ink-2); white-space:nowrap;">微调像素：</span>
+              <div class="nudge-pad">
+                <button type="button" class="btn btn-sm btn-icon" data-step="0,-1" title="左移一格">←</button>
+                <button type="button" class="btn btn-sm btn-icon" data-step="-1,0" title="上移一格">↑</button>
+                <button type="button" class="btn btn-sm btn-icon" data-step="1,0" title="下移一格">↓</button>
+                <button type="button" class="btn btn-sm btn-icon" data-step="0,1" title="右移一格">→</button>
+                <button type="button" class="btn btn-sm" id="btn-jump-max" title="跳到当前通道激活最强的像素">最强点</button>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="c3-contrib-wrap hidden" id="c3-contrib-wrap">
+              <div class="c3-contrib-title">C3 该像素融合了 S2 全部 6 个通道的 5×5 卷积结果（点击下方任意 S2 通道查看对应核与点积）：</div>
+              <div class="c3-contrib-pills" id="c3-contrib-pills"></div>
+            </div>
+
+            <div class="micro-math-stage" id="micro-math-stage"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab B: Sliding Window Demo -->
+      <div class="inspector-body hidden" id="view-demo">
+        <div class="demo-controls">
+          <button type="button" class="btn btn-primary" id="demo-play">开始扫描</button>
+          <button type="button" class="btn" id="demo-step">单步前进</button>
+          <button type="button" class="btn" id="demo-reset">重置起点</button>
+          <label>
+            演示模式：
+            <select id="demo-mode">
+              <option value="conv">C1 卷积扫描 (32×32 → 28×28)</option>
+              <option value="pool">S2 最大池化 (28×28 → 14×14)</option>
+            </select>
+          </label>
+          <label>
+            选择通道：
+            <select id="demo-channel"></select>
+          </label>
+          <label>
+            扫描速度：
+            <select id="demo-speed">
+              <option value="180">慢速讲解</option>
+              <option value="55" selected>中速流畅</option>
+              <option value="16">快速扫全图</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="demo-stage">
+          <div class="demo-box">
+            <div class="matrix-title" id="demo-left-title">输入图像 (32×32)</div>
+            <canvas class="demo-canvas" id="demo-src-canvas" width="224" height="224"></canvas>
+            <div class="matrix-sub" id="demo-left-sub">5×5 滑动窗口正在扫描</div>
+          </div>
+
+          <div class="demo-box">
+            <div class="matrix-title" id="demo-mid-title">当前 5×5 卷积核</div>
+            <canvas class="demo-canvas" id="demo-kernel-canvas" width="120" height="120"></canvas>
+            <div class="matrix-sub" id="demo-mid-sub">红=正权重 · 蓝=负权重</div>
+          </div>
+
+          <div class="demo-box">
+            <div class="matrix-title" id="demo-right-title">逐格生成的特征图 (28×28)</div>
+            <canvas class="demo-canvas" id="demo-dst-canvas" width="224" height="224"></canvas>
+            <div class="matrix-sub" id="demo-right-sub">已完成 0 / 784 格</div>
+          </div>
+
+          <div class="demo-readout">
+            <div style="font-weight:700; color:var(--ink);" id="demo-explain-title">为什么 32×32 卷积后变成 28×28？</div>
+            <div id="demo-explain-text" style="color:var(--ink-2); line-height:1.6;">
+              5×5 的卷积核不能越过图像边界：在宽度 32 像素上，从最左侧位置 0 滑到最右侧位置 27，一共只能停靠 <strong>32 − 5 + 1 = 28</strong> 个位置，因此输出特征图自然缩小为 28×28。
+            </div>
+            <div class="demo-formula" id="demo-formula">位置 (y=0, x=0)：点击“开始扫描”或“单步前进”观察实时计算</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer-note">
+      纯前端本地实时推理 · 零服务器依赖 · 真实 PyTorch MNIST 训练权重（Float16 无损嵌入，测试集准确率 <span id="footer-acc">99.1%</span>）
+    </footer>
+  </main>
+
+  <!-- Pedagogical Guide Modal -->
+  <div class="modal-backdrop hidden" id="guide-modal">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="guide-title">
+      <div class="modal-head">
+        <h2 id="guide-title">关于 LeNet-5 与本交互实验室</h2>
+        <button type="button" class="btn btn-sm" id="btn-close-guide">关闭</button>
+      </div>
+      <div class="modal-body">
+        <h3>1. 每一层到底在干什么？</h3>
+        <ul>
+          <li><strong>C1 卷积层（6×28×28）</strong>：用 6 个学到的 5×5 小模板在原图上滑动。有的模板上方正、下方负，专门对“横笔画边缘”发亮；有的专门捕捉竖线或斜线。</li>
+          <li><strong>S2 最大池化（6×14×14）</strong>：把每 2×2 的小块压缩成其中最大的 1 个值。尺寸减半的同时带来<strong>局部平移容忍度</strong>——笔画偏 1~2 个像素，最大值依然保留。</li>
+          <li><strong>C3 深层卷积（16×10×10）</strong>：不再直接看像素，而是同时融合 S2 的全部 6 张边缘图，把基础边缘“组装”成圆弧、直角、交叉点等中级零件。</li>
+          <li><strong>S4 池化（16×5×5）</strong>：再次空间浓缩，此时单个像素的视野（感受野）已经覆盖原图 <strong>16×16</strong> 的大片区域，能感知“上半部有没有圆圈”之类的结构布局。</li>
+          <li><strong>F5 / F6 全连接与输出层（400→120→84→10）</strong>：把 400 个空间零件特征拉平，综合全局证据为数字 0~9 投票打分。</li>
+        </ul>
+
+        <h3>2. 现代教学版 vs 1998 论文原版 LeNet-5</h3>
+        <table class="modal-table">
+          <thead>
+            <tr>
+              <th>设计项</th>
+              <th>1998 原版论文 (LeCun et al.)</th>
+              <th>本实验台（现代教学版）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>张量结构</td>
+              <td>32→C1(6×28)→S2(6×14)→C3(16×10)→S4(16×5)→120→84→10</td>
+              <td><strong>完全一致</strong>（严格保留经典层级与 61,706 参数规模）</td>
+            </tr>
+            <tr>
+              <td>激活函数</td>
+              <td>Scaled Tanh / Sigmoid（正负混杂，易饱和）</td>
+              <td><strong>ReLU</strong>（负值归零，特征图稀疏干净，肉眼更易看懂边缘激活）</td>
+            </tr>
+            <tr>
+              <td>池化方式</td>
+              <td>带可学习系数的 2×2 平均池化 (AvgPool)</td>
+              <td><strong>2×2 最大池化 (MaxPool)</strong>（“谁最强留谁”，直观展示抗抖动原理）</td>
+            </tr>
+            <tr>
+              <td>C3 连接表</td>
+              <td>人工稀疏连接（受 1998 年算力限制）</td>
+              <td>标准全通道卷积（6→16 全部连通，方便观察 6 通道贡献拆分）</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>3. 课堂 3 分钟互动演示建议</h3>
+        <ul>
+          <li><strong>第 1 分钟（平移等变 vs 局部不变）</strong>：选中标准样本 <code>8</code>，连点两次 <code>→</code> 右移，让学生看到 C1 特征图跟着右移，而最终预测 <code>8</code> 的置信度几乎不变。</li>
+          <li><strong>第 2 分钟（拆开点积黑盒）</strong>：点开 C1 某个亮点，在下方显微镜展示 <code>5×5 像素 × 5×5 卷积核</code>，再用“演示卷积扫描”慢放 32×32 → 28×28 的滑窗过程。</li>
+          <li><strong>第 3 分钟（神经网络手术刀）</strong>：点击关闭 C1 或 C3 的几个高激活通道，观察右侧概率柱（蓝虚线为原概率）如何瞬间崩盘或把 <code>8</code> 误判成 <code>3</code>。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <script id="lenet-model-data" type="application/json">/*__MODEL_DATA__*/</script>
+  <script>
+/*__APP_JS__*/
+  </script>
+</body>
+</html>
